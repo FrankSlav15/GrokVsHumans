@@ -2,6 +2,7 @@
 // Public and the same for everyone: edge-cached for 5 minutes.
 import { json, now } from '../../server/lib.js';
 import { tally, pickTotd, chicagoDay } from '../../server/scoreboard.js';
+import { liveArenaPost } from '../../server/arena.js';
 
 const TTL = 300;
 export async function onRequestGet(ctx) {
@@ -17,6 +18,8 @@ export async function onRequestGet(ctx) {
        (SELECT COUNT(*) FROM comments m WHERE m.item_type='post' AND m.item_id = CAST(p.id AS TEXT) AND m.status='visible') n
      FROM posts p WHERE p.status = 'approved' AND p.approved_at <= ?1 ORDER BY p.approved_at DESC LIMIT 5000`
   ).bind(now()).all();
+  const live = await liveArenaPost(env);
+  if (live) results.splice(0, results.length, ...results.filter(r => String(r.id) !== live.id));   // counted when its night ends
   const day = chicagoDay(), recent = results.filter(r => r.approved_at > now() - 60 * 86400);
   const t = pickTotd(recent.length ? recent : results, day);
   const res = json({ score: tally(results), totd: t ? { id: String(t.id), headline: t.headline } : null, day }, 200,

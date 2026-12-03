@@ -2,6 +2,7 @@
 // Guest tallies are shown separately and never rank anything; see migrations-v2/0020_guest_votes.sql.
 import { json, now, sha256hex, getCookie, setCookie, randomToken, clientIp, rateLimit, rateLimited, itemExists, MIN_AGE_WRITE } from './lib.js';
 import { hasTable } from './schema.js';
+import { liveArenaPost } from './arena.js';
 
 export const GUEST_COOKIE = '__Host-gvh_guest';
 export const GUEST_TTL = 60 * 60 * 24 * 365;
@@ -39,7 +40,8 @@ export async function guestVote(env, request, body) {
     `INSERT INTO guest_votes (item_id, voter, choice, ip_hash, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
      ON CONFLICT(item_id, voter) DO UPDATE SET choice = excluded.choice, ip_hash = excluded.ip_hash, updated_at = excluded.updated_at`
   ).bind(v.id, voter, v.choice, ipHash, t).run();
-  return json({ ok: true, guest: true, id: v.id, mine: v.choice, guest_votes: await guestTotals(env, v.id) }, 200, headers);
+  const hidden = (await liveArenaPost(env))?.id === v.id;   // Arena Night: tallies hidden until it ends
+  return json({ ok: true, guest: true, id: v.id, mine: v.choice, guest_votes: hidden ? { grok: 0, human: 0 } : await guestTotals(env, v.id), ...(hidden ? { arena: true } : {}) }, 200, headers);
 }
 
 // Sign-in: move this browser's guest votes to the account. A vote the account already has wins.
