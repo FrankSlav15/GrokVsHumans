@@ -1,5 +1,12 @@
 {
   "version": 1,
-  "include": ["/auth/*", "/api/*", "/admin", "/admin/*"],
+  "include": [
+    "/auth/*",
+    "/api/*",
+    "/admin",
+    "/admin/*",
+    "/p/*",
+    "/sitemap.xml"
+  ],
   "exclude": []
 }
