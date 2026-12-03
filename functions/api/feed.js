@@ -10,6 +10,7 @@ import { TOPICS, engagement, hotScore } from '../../server/v2.js';
 import { MAX_ACTIVE_FEATURED } from '../../server/config.js';
 import { groupFeedPosts } from '../../server/qualify.js';
 import { hasBranchSchema } from '../../server/branchdb.js';
+import { hasTable } from '../../server/schema.js';
 
 const VIEWS = ['hot', 'new', 'top', 'hall', 'grok', 'human'];
 // Wilson lower bound (95%) of the leading side's share: rewards both margin and vote volume (1-0 ~0.21, 40-10 ~0.67).
@@ -47,6 +48,11 @@ async function build({ request, env }) {
   const me = viewer ? viewer.x_id : '';
   const t = now();
   const branched = await hasBranchSchema(env);
+  // Guest votes (migration 0020): shown as their own tally; every ranking below uses X-verified votes only.
+  const guestOn = await hasTable(env, 'guest_votes');
+  const gsub = id => guestOn ? `,
+       (SELECT SUM(choice='grok') FROM guest_votes gv WHERE gv.item_id = CAST(${id} AS TEXT)) gg,
+       (SELECT SUM(choice='human') FROM guest_votes gv WHERE gv.item_id = CAST(${id} AS TEXT)) gh` : '';
   const bcols = branched ? ', p.thread_id, p.battle_score, p.battle_kind, p.battle_flags, p.battle_reason, p.battle_mains, p.battle_context, p.battle_borderline' : '';
 
   // 1) candidates + aggregates in one bounded query
@@ -64,7 +70,7 @@ async function build({ request, env }) {
        (SELECT COUNT(*) FROM votes v WHERE v.item_type='post' AND v.item_id = CAST(c.id AS TEXT) AND v.updated_at > ?5) w,
        (SELECT SUM(value=1) FROM reactions r WHERE r.target_type='post' AND r.target_id = CAST(c.id AS TEXT)) l,
        (SELECT SUM(value=-1) FROM reactions r WHERE r.target_type='post' AND r.target_id = CAST(c.id AS TEXT)) d,
-       (SELECT COUNT(*) FROM comments m WHERE m.item_type='post' AND m.item_id = CAST(c.id AS TEXT) AND m.status='visible') n
+       (SELECT COUNT(*) FROM comments m WHERE m.item_type='post' AND m.item_id = CAST(c.id AS TEXT) AND m.status='visible') n${gsub('c.id')}
      FROM c`
   );
   const { results: cand } = await candStmt.bind(topic || '', one || '', CANDIDATES, minApproved, t - 7 * 86400).all();
@@ -83,7 +89,7 @@ async function build({ request, env }) {
   const rowPost = p => ({
     id: String(p.id), headline: p.headline, featured: !!p.featured, approved_at: p.approved_at,
     created_at: p.tweet_created_at || p.approved_at, url: `https://x.com/grok/status/${p.grok_tweet_id}`,
-    votes: { grok: p.g || 0, human: p.h || 0 }, week_votes: p.w || 0, likes: p.l || 0, dislikes: p.d || 0, comments: p.n || 0,
+    votes: { grok: p.g || 0, human: p.h || 0 }, guest: { grok: p.gg || 0, human: p.gh || 0 }, week_votes: p.w || 0, likes: p.l || 0, dislikes: p.d || 0, comments: p.n || 0,
     thread_id: p.thread_id || null, mains: mainsOf(p.battle_mains), kind: p.battle_kind || null,
     flags: p.battle_flags ? String(p.battle_flags).split(',').filter(Boolean) : [], context: jsonOf(p.battle_context),
   });
@@ -98,7 +104,7 @@ async function build({ request, env }) {
   else if (view === 'hall') list = list.filter(p => engagement(p) > 0 || p.featured)
     .sort((a, b) => engagement(b) - engagement(a) || b.featured - a.featured).slice(0, 10);
   else list.sort((a, b) => hotScore(b, t) - hotScore(a, t));
-  if (branched && list.some(p => p.thread_id)) list = await pullBattleSiblings(env, list, topic, rowPost);
+  if (branched && list.some(p => p.thread_id)) list = await pullBattleSiblings(env, list, topic, rowPost, gsub);
   list = groupFeedPosts(list, { preferId: one });
   if (promo.size && list.some(p => p.battles?.length > 1)) {
     const ids = [...promo.keys()];
@@ -163,7 +169,7 @@ function mainsOf(raw) { const v = jsonOf(raw); return Array.isArray(v) ? v.map(x
 function jsonOf(raw) { if (!raw) return null; if (typeof raw === 'object') return raw; try { return JSON.parse(raw); } catch { return null; } }
 function publishPost(p) {
   const o = { id: p.id, headline: p.headline, featured: p.featured, approved_at: p.approved_at, created_at: p.created_at,
-    url: p.url, topics: p.topics, tweets: p.tweets, votes: p.votes, week_votes: p.week_votes, likes: p.likes, dislikes: p.dislikes,
+    url: p.url, topics: p.topics, tweets: p.tweets, votes: p.votes, guest: p.guest || { grok: 0, human: 0 }, week_votes: p.week_votes, likes: p.likes, dislikes: p.dislikes,
     comments: p.comments, mine: p.mine, promoted: p.promoted || null };
   if (p.battles?.length > 1) {
     o.battles = p.battles.map(b => ({ ...publishPost(b), mains: b.mains || [], kind: b.kind || null, flags: b.flags || [], context: b.context || null }));
@@ -173,7 +179,7 @@ function publishPost(p) {
 }
 // A thread can have an older approved battle outside the candidate window. Pull those in before grouping
 // so the public page shows every approved battle, and a single approved battle stays one normal post.
-async function pullBattleSiblings(env, list, topic, rowPost) {
+async function pullBattleSiblings(env, list, topic, rowPost, gsub = () => '') {
   const tids = [...new Set(list.map(p => p.thread_id).filter(Boolean))];
   if (!tids.length) return list;
   const ph = tids.map(() => '?').join(',');
@@ -193,7 +199,7 @@ async function pullBattleSiblings(env, list, topic, rowPost) {
         (SELECT COUNT(*) FROM votes v WHERE v.item_type='post' AND v.item_id = CAST(p.id AS TEXT) AND v.updated_at > ?) w,
         (SELECT SUM(value=1) FROM reactions r WHERE r.target_type='post' AND r.target_id = CAST(p.id AS TEXT)) l,
         (SELECT SUM(value=-1) FROM reactions r WHERE r.target_type='post' AND r.target_id = CAST(p.id AS TEXT)) d,
-        (SELECT COUNT(*) FROM comments m WHERE m.item_type='post' AND m.item_id = CAST(p.id AS TEXT) AND m.status='visible') n
+        (SELECT COUNT(*) FROM comments m WHERE m.item_type='post' AND m.item_id = CAST(p.id AS TEXT) AND m.status='visible') n${gsub('p.id')}
       FROM posts p WHERE p.id IN (${ip})`
   ).bind(Math.floor(Date.now() / 1000) - 7 * 86400, ...missing).all();
   return list.concat(results.map(rowPost));

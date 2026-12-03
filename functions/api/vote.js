@@ -1,13 +1,15 @@
 // POST /api/vote  {"id":"21","choice":"grok"|"human", "type":"battle"|"post"}  (choice null/"" on a post removes the vote)
-// Signed-in X users only; one vote per user per battle (changing it is allowed).
+// Signed-in X users: one vote per user per item (changing it is allowed). Signed out: a post vote is stored as a
+// guest vote (server/guest.js), shown apart from X-verified votes; battles stay sign-in only.
 import { getSessionUser, checkOrigin, getBattleIds, itemExists, voteTotals, json, now, limitWrite } from '../../server/lib.js';
+import { guestVote } from '../../server/guest.js';
 
 export async function onRequestPost({ request, env }) {
   if (!checkOrigin(request)) return json({ error: 'bad_origin' }, 403);
   if (!(request.headers.get('Content-Type') || '').startsWith('application/json')) return json({ error: 'bad_content_type' }, 415);
 
   const user = await getSessionUser(env, request);
-  if (!user) return json({ error: 'sign_in_required' }, 401);
+  if (!user) return guestVote(env, request, await request.json().catch(() => null));
   if (user.banned) return json({ error: 'banned' }, 403);
   const limited = await limitWrite(env, request, user, 'vote');
   if (limited) return limited;

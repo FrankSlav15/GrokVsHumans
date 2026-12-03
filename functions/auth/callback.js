@@ -5,6 +5,8 @@ import {
   OAUTH_COOKIE, OAUTH_TTL, SESSION_COOKIE, SESSION_TTL, ADMIN_SESSION_TTL, isAdmin,
   getCookie, setCookie, clearCookie, randomToken, sha256hex, now, safeReturnTo,
 } from '../../server/lib.js';
+import { GUEST_COOKIE, guestToken, canMerge, mergeGuestStmts } from '../../server/guest.js';
+import { hasTable } from '../../server/schema.js';
 
 function back(returnTo, flag, extraCookies = []) {
   const [path, hash] = safeReturnTo(returnTo).split('#');
@@ -105,5 +107,12 @@ export async function onRequestGet({ request, env }) {
       .bind(await sha256hex(token), String(me.id), t, t + ttl),
   ]);
 
-  return back(returnTo, 'ok', [setCookie(SESSION_COOKIE, token, ttl)]);
+  const cookies = [setCookie(SESSION_COOKIE, token, ttl)];
+  // Guest votes from this browser become this account's votes (its own votes win). Never blocks sign-in.
+  const gtok = guestToken(request);
+  if (gtok && canMerge(xCreated, t) && await hasTable(env, 'guest_votes')) {
+    try { await env.DB.batch(await mergeGuestStmts(env, gtok, me.id)); cookies.push(clearCookie(GUEST_COOKIE)); }
+    catch (e) { console.log('guest merge error', String(e).slice(0, 200)); }
+  }
+  return back(returnTo, 'ok', cookies);
 }

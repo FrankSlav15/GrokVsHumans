@@ -87,6 +87,7 @@ function battleBlock(b, h, nxt) {
     </div>
     ${crew}
     <div class="vote__pct" title="${gp}% Grok"><span style="width:${gp}%"></span></div>
+    ${h.guestLine ? h.guestLine(b) : ''}
     <div class="acts">
       <button type="button" class="act${like}" data-act="react" data-v="1" aria-label="Like"><i class="fa-solid fa-thumbs-up"></i>${b.likes || 0}</button>
       <button type="button" class="act${dislike}" data-act="react" data-v="-1" aria-label="Dislike"><i class="fa-solid fa-thumbs-down"></i>${b.dislikes || 0}</button>

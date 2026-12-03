@@ -142,6 +142,30 @@ import { renderBranchThread } from './branch-render.js';
     return `<div class="ex">${w.slice(0, 2).map(turn).join('')}<button class="thread-more" data-act="expand"><span aria-hidden="true">⋯</span> Show full thread <span class="thread-more__n">+${w.length - 4}</span><span class="sr"> more of ${w.length}</span></button>${w.slice(-2).map(turn).join('')}</div>`; };
   // No infinite scroll (footer stays reachable): an explicit "Load more" button adds the next PAGE posts.
   const PAGE = 10;
+  // ---- guest votes: signed-out visitors vote too; their vote is remembered here and shown apart from X-verified votes ----
+  const GV_KEY = 'gvh_gv';
+  const gvAll = () => { try { return JSON.parse(localStorage.getItem(GV_KEY) || '{}') || {}; } catch { return {}; } };
+  const gvSet = (id, v) => { try { const m = gvAll(); if (v) m[id] = v; else delete m[id]; localStorage.setItem(GV_KEY, JSON.stringify(m)); } catch {} };
+  function withGuest(list) {
+    if (S.user || PROJ) return list;
+    const m = gvAll();
+    for (const p of list || []) for (const b of [p, ...(p.battles || [])]) if (b.mine && !b.mine.vote && m[b.id]) b.mine.vote = m[b.id];
+    return list;
+  }
+  // Under the vote bar: guest tally (never ranked) and, for a signed-out voter, the nudge to sign in.
+  function guestLine(p) {
+    const g = p.guest || { grok: 0, human: 0 }, n = g.grok + g.human, ask = !S.user && !PROJ && p.mine && p.mine.vote;
+    if (!n && !ask) return '';
+    return `<div class="vote__guest">${n ? `<span>+ ${n} guest vote${n === 1 ? '' : 's'}: Grok ${g.grok} · Human ${g.human}</span>` : ''}${ask ? `<button type="button" class="vote__lock" data-act="lock">${X_SVG} Sign in to make your vote count</button>` : ''}</div>`;
+  }
+  async function guestVote(p, target, v) {
+    const choice = target.mine.vote === v ? null : v;
+    const r = await post('/api/vote', { type: 'post', id: target.id, choice });
+    if (r.status === 429) return toast('Too many votes from here. Try again in a bit.');
+    if (!r.ok) return r.data.error === 'sign_in_required' ? needSignIn('vote', location.pathname + location.search + '#p' + target.id) : toast(ERR[r.data.error] || 'Vote failed');
+    target.guest = r.data.guest_votes; target.mine.vote = r.data.mine; gvSet(target.id, r.data.mine); rerender(p);
+    if (r.data.mine && !store.get('gvh_gv_hint')) { store.set('gvh_gv_hint', '1'); toast('Counted as a guest vote. Sign in with X to make it count.'); }
+  }
   const watch = () => {};
   // ---- seen / interacted: >=50% on screen for ~2 s = seen; vote, react, comments, expand, share, open on X = interacted ----
   // Map id -> [eng when seen, acted 0/1, seen_at]. Signed out: localStorage (cap SEEN_CAP); signed in: also /api/seen (D1).
@@ -193,7 +217,7 @@ import { renderBranchThread } from './branch-render.js';
   }
   function card(p, rank) {
     if (p.kind === 'project') return pcard(p);
-    if (p.battles && p.battles.length > 1) return renderBranchThread(p, { esc, ago, turn, rank, featuredId: S.feat[p.id], isSeen: isSeen(p), view: S.view, xSvg: X_SVG });
+    if (p.battles && p.battles.length > 1) return renderBranchThread(p, { esc, ago, turn, rank, featuredId: S.feat[p.id], isSeen: isSeen(p), view: S.view, xSvg: X_SVG, guestLine });
     const t = p.votes.grok + p.votes.human, gp = t ? Math.round(p.votes.grok / t * 100) : 50;
     return `<article class="post${p.promoted ? ' post--promo' : ''}${isSeen(p) ? ' is-seen' : ''}" data-id="${p.id}" id="p${p.id}">
       ${p.promoted ? `<div class="promo" title="Paid placement until ${esc(new Date(p.promoted.until * 1000).toLocaleString())}"><span class="promo__star" aria-hidden="true">⭐</span> Featured <span class="promo__paid">Paid placement</span></div>` : ''}
@@ -209,6 +233,7 @@ import { renderBranchThread } from './branch-render.js';
         <button class="v-human ${p.mine.vote === 'human' ? 'is-mine' : ''}" data-act="vote" data-v="human"><span class="n">${p.votes.human}</span> Human won</button>
       </div>
       <div class="vote__pct" title="${gp}% Grok"><span style="width:${gp}%"></span></div>
+      ${guestLine(p)}
       <div class="acts">
         <button class="act ${p.mine.react === 1 ? 'is-like' : ''}" data-act="react" data-v="1" aria-label="Like"><i class="fa-solid fa-thumbs-up"></i>${p.likes}</button>
         <button class="act ${p.mine.react === -1 ? 'is-dislike' : ''}" data-act="react" data-v="-1" aria-label="Dislike"><i class="fa-solid fa-thumbs-down"></i>${p.dislikes}</button>
@@ -317,9 +342,9 @@ import { renderBranchThread } from './branch-render.js';
   async function fetchPage() {
     if (S.queue) { const ids = S.queue.slice(S.qi, S.qi + PAGE); S.qi += ids.length; if (!ids.length) return [];
       const d = await fetch(feedQ({ ids: ids.join(',') }), { credentials: 'same-origin', cache: 'no-store' }).then(x => x.ok ? x.json() : Promise.reject());
-      const by = new Map(d.posts.map(p => [p.id, p])); return ids.map(id => by.get(id)).filter(Boolean); }
+      const by = new Map(d.posts.map(p => [p.id, p])); return withGuest(ids.map(id => by.get(id)).filter(Boolean)); }
     const d = await fetch(feedQ({ limit: PAGE, offset: S.next || 0 }), { credentials: 'same-origin', cache: 'no-store' }).then(x => x.ok ? x.json() : Promise.reject());
-    S.next = d.next ?? null; if (d.topics) S.topics = d.topics; return d.posts;
+    S.next = d.next ?? null; if (d.topics) S.topics = d.topics; return withGuest(d.posts);
   }
   async function load() {
     const seq = load.seq = (load.seq || 0) + 1;
@@ -343,7 +368,7 @@ import { renderBranchThread } from './branch-render.js';
     if (h && !load.jumped) { load.jumped = 1;
       if (!document.getElementById('p' + h[1])) {   // shared link to a post beyond the first page: fetch it on its own
         const one = await fetch((PROJ ? '/api/projects?id=' : '/api/feed?id=') + h[1], { credentials: 'same-origin' }).then(x => x.json()).catch(() => ({}));
-        if (one.posts?.[0]) { S.posts = [one.posts[0], ...S.posts.filter(p => p.id !== one.posts[0].id)]; if (S.queue) S.queue = S.queue.filter(id => id !== one.posts[0].id); render(); }
+        if (one.posts?.[0]) { withGuest(one.posts); S.posts = [one.posts[0], ...S.posts.filter(p => p.id !== one.posts[0].id)]; if (S.queue) S.queue = S.queue.filter(id => id !== one.posts[0].id); render(); }
       }
       document.getElementById('p' + h[1])?.scrollIntoView(); }
   }
@@ -562,6 +587,8 @@ import { renderBranchThread } from './branch-render.js';
       if (navigator.share) return navigator.share(PROJ ? { title: target.name || target.headline, text: 'Built with SI, on Grok vs. Humans:', url } : { title: target.headline || 'Grok vs. Humans', text: 'Who won? Vote:', url }).catch(() => {});
       return navigator.clipboard.writeText(url).then(() => toast('Link copied'), () => toast(url));
     }
+    if (act === 'lock') return signIn(location.pathname + location.search + '#p' + target.id);
+    if (act === 'vote' && !S.user && !PROJ) return guestVote(p, target, a.dataset.v);
     if (!S.user) return needSignIn(act === 'vote' || act === 'pvote' ? 'vote' : 'react', location.pathname + location.search + '#p' + target.id);
     if (act === 'pvote') {
       const v = Number(a.dataset.v), r = await post('/api/project-vote', { id: p.id, value: p.mine.vote === v ? 0 : v });
@@ -658,10 +685,25 @@ import { renderBranchThread } from './branch-render.js';
   if (qs.get('login') === 'banned') toast('This X account is banned from signing in.');
   PHONE_MQ.addEventListener?.('change', () => renderSeenOpt());
   document.addEventListener('change', e => { if (e.target.matches?.('[data-seen="first"]')) { store.set('gvh_unseen_first', e.target.checked ? null : '0'); load(); window.scrollTo({ top: 0 }); } });
-  fetch('/api/me', { credentials: 'same-origin', cache: 'no-store' }).then(r => r.json()).then(d => { S.user = d.user; renderAuth(); notify(); syncSeen();
+  fetch('/api/me', { credentials: 'same-origin', cache: 'no-store' }).then(r => r.json()).then(d => { S.user = d.user; if (S.user) store.set(GV_KEY, null); renderAuth(); notify(); syncSeen();
     if (qs.get('suggest') === '1') { history.replaceState(null, '', location.pathname); openSuggest(); }
     if (qs.get('submit') === '1' && PROJ) { history.replaceState(null, '', location.pathname); openProjectForm(); } }).catch(renderAuth);
   // Donate buttons stay hidden until a Ko-fi URL is configured in data-kofi-url.
   document.querySelectorAll('[data-kofi-url]').forEach(a => { const u = (a.dataset.kofiUrl || '').trim(); if (/^https:\/\/(www\.)?ko-fi\.com\//.test(u)) { a.href = u; a.hidden = false; } });
-  renderAuth(); load();
+  // ---- scoreboard strip: all-time Grok vs. Humans wins (X-verified votes) + Thread of the Day ----
+  async function renderBoard() {
+    const el = $('#board'); if (!el || PROJ) return;
+    const d = await fetch('/api/scoreboard', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null);
+    if (!d?.score) return;
+    const s = d.score, lead = s.grok_wins === s.human_wins ? 'Dead even' : s.grok_wins > s.human_wins ? 'Grok leads' : 'Humans lead';
+    el.innerHTML = `<div class="board__score" role="group" aria-label="All-time score: Grok ${s.grok_wins}, Humans ${s.human_wins}">`
+      + `<span class="board__g">🤖 Grok <b>${s.grok_wins}</b></span><span class="board__sep" aria-hidden="true">–</span><span class="board__h"><b>${s.human_wins}</b> Humans 🧑</span>`
+      + `<small class="board__note">${esc(lead)} · threads won, X-verified votes</small></div>`
+      + (d.totd ? `<a class="board__totd" href="/#p${esc(d.totd.id)}" data-totd="${esc(d.totd.id)}"><span aria-hidden="true">📌</span> <b>Thread of the Day:</b> ${esc(d.totd.headline || 'Grok vs. a human')}</a>` : '');
+    el.hidden = false;
+  }
+  document.addEventListener('click', e => { const a = e.target.closest('[data-totd]'); if (!a) return; e.preventDefault();
+    history.replaceState(null, '', location.pathname + location.search + '#p' + a.dataset.totd);   // load() jumps to it (fetching it if it is not on this page)
+    load.jumped = 0; load(); });
+  renderAuth(); load(); renderBoard();
 })();

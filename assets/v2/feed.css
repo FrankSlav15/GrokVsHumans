@@ -446,3 +446,13 @@ a.tab{text-decoration:none;display:inline-flex;align-items:center}
 .tw__gm{margin:.35rem 0 0;color:#a1a1aa;font-size:.78rem;font-style:italic}
 .tw--gone .tw__time{color:#71717a}
 .xlink--gone{color:#71717a;font-size:.78rem;font-style:italic}
+
+/* Phase 1: guest votes + scoreboard strip */
+.vote__guest{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .7rem;margin:.35rem 0 0;font-size:.78rem;color:var(--muted)}
+.vote__lock{display:inline-flex;align-items:center;gap:.35rem;font:inherit;font-size:.78rem;color:#e4e4e7;background:var(--card2);border:1px solid var(--line);border-radius:999px;padding:.3rem .7rem;cursor:pointer}
+.board{max-width:640px;margin:.75rem auto 0;padding:0 .75rem;display:flex;flex-direction:column;gap:.45rem}
+.board__score{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .6rem;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:.55rem .85rem}
+.board__g b{color:var(--grok-l);font-size:1.25rem}.board__h b{color:var(--human-l);font-size:1.25rem}.board__sep{color:var(--muted)}
+.board__note{flex-basis:100%;color:var(--muted);font-size:.74rem}
+.board__totd{display:block;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:.55rem .85rem;color:#e4e4e7;text-decoration:none;font-size:.9rem;overflow-wrap:anywhere}
+.board__totd b{color:#fde68a;font-weight:600}
