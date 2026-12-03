@@ -558,7 +558,7 @@ import { renderBranchThread } from './branch-render.js';
         if (act === 'comments') return openSheet(target);
     if (act === 'feature') return S.user ? openFeature(target) : needSignIn('feature a thread', location.pathname + '#p' + target.id);
     if (act === 'share') {
-      const url = location.origin + (PROJ ? '/projects#p' : '/#p') + target.id;
+      const url = location.origin + (PROJ ? '/projects#p' : '/p/') + target.id;   // /p/:id = share page with a real link preview
       if (navigator.share) return navigator.share(PROJ ? { title: target.name || target.headline, text: 'Built with SI, on Grok vs. Humans:', url } : { title: target.headline || 'Grok vs. Humans', text: 'Who won? Vote:', url }).catch(() => {});
       return navigator.clipboard.writeText(url).then(() => toast('Link copied'), () => toast(url));
     }
