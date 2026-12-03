@@ -6,6 +6,20 @@ const byAdmin = (env, p) => p.source === 'manual' && !!p.suggested_by_x_id && is
 import { TOPICS, headlineMismatch } from '../../../server/v2.js';
 import { rebuildConfig } from '../../../server/config.js';
 import { hasBranchSchema } from '../../../server/branchdb.js';
+import { hasTable } from '../../../server/schema.js';
+import { rowRef } from '../../../server/ref.js';
+
+// AI Ref verdicts (migration 0021) by post id; admins always see them, hidden ones included (ref.shown says which).
+async function refsFor(env, ids) {
+  const R = {};
+  if (!ids.length || !(await hasTable(env, 'post_ref'))) return R;
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    const { results } = await env.DB.prepare(`SELECT * FROM post_ref WHERE post_id IN (${chunk.map((_, j) => `?${j + 1}`).join(',')})`).bind(...chunk).all();
+    for (const r of results) R[r.post_id] = rowRef(r);
+  }
+  return R;
+}
 
 export async function onRequestGet({ request, env }) {
   const [, denied] = await requireAdmin(env, request);
@@ -25,13 +39,14 @@ export async function onRequestGet({ request, env }) {
   const caps = await env.DB.prepare("SELECT v FROM kv WHERE k = 'caps'").first().then(r => JSON.parse(r?.v || 'null')).catch(() => null) || { day: 1.5, month: 45 };
   const W = {}; for (const t of tweets.results) (W[t.post_id] ||= []).push({ ...t, media: JSON.parse(t.media_json || '[]'), media_json: undefined });
   const T = {}; for (const t of topics.results) (T[t.post_id] ||= []).push({ topic: t.topic, suggested: !!t.suggested });
+  const R = await refsFor(env, posts.results.map(p => p.id));
   return json({
     status, topics: TOPICS,
     counts: Object.fromEntries(counts.results.map(r => [r.status, r.n])),
     spend: { today: spend.results[0]?.today || 0, month: spend.results[0]?.month || 0, last_run: spend.results[0]?.last_run || null, caps },
     blocked: blocked.results,
     // mid_thread: same free check the approve action uses (first stored post is not the conversation root)
-    posts: posts.results.map(p => ({ ...p, added_by_admin: byAdmin(env, p), title_mismatch: headlineMismatch(p.headline, p.human_handle), tweets: W[p.id] || [], topics: T[p.id] || [], mid_thread: !!p.conversation_id && (W[p.id]?.[0]?.tweet_id || null) !== p.conversation_id })),
+    posts: posts.results.map(p => ({ ...p, added_by_admin: byAdmin(env, p), title_mismatch: headlineMismatch(p.headline, p.human_handle), tweets: W[p.id] || [], topics: T[p.id] || [], ref: R[p.id] || null, mid_thread: !!p.conversation_id && (W[p.id]?.[0]?.tweet_id || null) !== p.conversation_id })),
     rejects: await recentRejects(env),
   });
 }
@@ -59,7 +74,8 @@ async function onePost(env, id) {
   if (!p) return json({ error: 'not_found' }, 404);
   const tw = tweets.results.map(r => ({ id: r.tweet_id, pos: r.pos, handle: r.author_handle, name: r.author_name, avatar: r.author_avatar, verified: !!r.verified,
     grok: !!r.is_grok, text: r.text, media: JSON.parse(r.media_json || '[]'), created_at: r.created_at }));
-  return json({ topics: TOPICS, post: { ...p, tweets: tw, topics: topics.results.map(r => r.topic).sort((a, b) => TOPICS.indexOf(a) - TOPICS.indexOf(b)),
+  const ref = (await refsFor(env, [id]))[id] || null;
+  return json({ topics: TOPICS, post: { ...p, tweets: tw, ref, topics: topics.results.map(r => r.topic).sort((a, b) => TOPICS.indexOf(a) - TOPICS.indexOf(b)),
     mid_thread: !!p.conversation_id && (tw[0]?.id || null) !== p.conversation_id } });
 }
 
@@ -77,9 +93,10 @@ async function batchView(env) {
   ]);
   const caps = await env.DB.prepare("SELECT v FROM kv WHERE k = 'caps'").first().then(r => JSON.parse(r?.v || 'null')).catch(() => null) || { day: 1.5, month: 45 };
   const T = {}; for (const t of topics.results) (T[t.post_id] ||= []).push(t.topic);
+  const R = await refsFor(env, posts.results.map(p => p.id));
   return json({
     view: 'batch', rebuild_max_usd: rebuildConfig(env).maxUsd,
     spend: { today: spend.results[0]?.today || 0, month: spend.results[0]?.month || 0, caps },
-    posts: posts.results.map(p => ({ ...p, added_by_admin: byAdmin(env, p), mid_thread: !!p.mid_thread, topics: T[p.id] || [], title_mismatch: headlineMismatch(p.headline, p.human_handle) || headlineMismatch(p.review_title, p.human_handle) })),
+    posts: posts.results.map(p => ({ ...p, added_by_admin: byAdmin(env, p), mid_thread: !!p.mid_thread, topics: T[p.id] || [], ref: R[p.id] || null, title_mismatch: headlineMismatch(p.headline, p.human_handle) || headlineMismatch(p.review_title, p.human_handle) })),
   });
 }

@@ -92,7 +92,8 @@
     const sg = $m('.pv__sug'); sg.hidden = !p.review_title || p.review_title === p.headline; sg.querySelector('span').textContent = 'Suggested: ' + (p.review_title || '');
     $m('.pv__meta').innerHTML = [p.review_score != null ? `<span class="sc">${p.review_score}/5</span>` : '', p.review_reason ? `<span>${esc(p.review_reason)}</span>` : '',
       p.rebuild_state === 'queued' ? '<span class="rb">↻ rebuilding</span>' : p.mid_thread ? '<span class="mid">⤴ starts mid-thread: approve rebuilds it first (paid X API, within the daily cap)</span>' : '',
-      p.status !== 'pending' ? `<span class="mid">status: ${esc(p.status)}</span>` : ''].join('');
+      p.status !== 'pending' ? `<span class="mid">status: ${esc(p.status)}</span>` : '',
+      window.refBox ? `<div style="flex-basis:100%">${window.refBox(p.ref, p.id)}</div>` : ''].join('');
     const pend = p.status === 'pending' && p.rebuild_state !== 'queued';
     $m('[data-pv=approve]').disabled = !pend; $m('[data-pv=skip]').disabled = !pend;
     fmt(); paintTags(); paintPreview();
