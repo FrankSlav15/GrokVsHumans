@@ -78,7 +78,10 @@ async function xGet(env, b, path, params, kind, maxPosts) {
   const j = await r.json().catch(() => ({}));
   const posts = (j.data?.length || 0) + (j.includes?.tweets?.length || 0);
   const users = j.includes?.users?.length || 0;
-  await b.log(kind, path, r.status, posts, users, 0, r.ok ? (j.meta?.next_token ? 'next:' + j.meta.next_token : null) : JSON.stringify(j).slice(0, 300));
+  // Since 22 Nov 2026 X bills objects returned through expansions at the per-resource rate (posts, users, and per X's
+  // 23 Oct notice media/polls/places at $0.005). Count media like posts so the caps see the real spend.
+  const media = (j.includes?.media?.length || 0) + (j.includes?.polls?.length || 0) + (j.includes?.places?.length || 0);
+  await b.log(kind, path, r.status, posts + media, users, 0, r.ok ? (j.meta?.next_token ? 'next:' + j.meta.next_token : null) : JSON.stringify(j).slice(0, 300));
   if (r.status === 402 || r.status === 429) return { capped: 'x_' + r.status };   // out of credits / rate limited: stop
   return { ok: r.ok, status: r.status, json: j };
 }
