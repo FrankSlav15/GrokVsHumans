@@ -1,6 +1,7 @@
 // GET /p/:id  – crawlable share page for one approved post: real title/description/card for X, iMessage,
 // Google. People are sent straight on to /#p:id (the normal feed); crawlers and link previews read this page.
 import { sharePage } from '../../server/seo.js';
+import { liveArenaPost } from '../../server/arena.js';
 
 export async function onRequestGet({ params, env, request, waitUntil }) {
   const id = String(params.id || '');
@@ -14,7 +15,8 @@ export async function onRequestGet({ params, env, request, waitUntil }) {
     env.DB.prepare('SELECT author_handle, is_grok, text FROM post_tweets WHERE post_id = ?1 ORDER BY pos LIMIT 12').bind(id).all(),
     env.DB.prepare("SELECT SUM(choice='grok') grok, SUM(choice='human') human FROM votes WHERE item_type='post' AND item_id = ?1").bind(id).first(),
   ]);
-  const res = new Response(sharePage(post, tweets, votes || {}), { headers: {
+  const hide = (await liveArenaPost(env))?.id === id;   // Arena Night: no running tally in link previews
+  const res = new Response(sharePage(post, tweets, hide ? {} : votes || {}), { headers: {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=0, s-maxage=600' } });
   if (cache) waitUntil?.(cache.put(key, res.clone()));
   return res;

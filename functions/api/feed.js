@@ -11,6 +11,7 @@ import { MAX_ACTIVE_FEATURED } from '../../server/config.js';
 import { groupFeedPosts } from '../../server/qualify.js';
 import { hasBranchSchema } from '../../server/branchdb.js';
 import { hasTable } from '../../server/schema.js';
+import { liveArenaPost } from '../../server/arena.js';
 
 const VIEWS = ['hot', 'new', 'top', 'hall', 'grok', 'human'];
 // Wilson lower bound (95%) of the leading side's share: rewards both margin and vote volume (1-0 ~0.21, 40-10 ~0.67).
@@ -54,6 +55,9 @@ async function build({ request, env }) {
        (SELECT SUM(choice='grok') FROM guest_votes gv WHERE gv.item_id = CAST(${id} AS TEXT)) gg,
        (SELECT SUM(choice='human') FROM guest_votes gv WHERE gv.item_id = CAST(${id} AS TEXT)) gh` : '';
   const bcols = branched ? ', p.thread_id, p.battle_score, p.battle_kind, p.battle_flags, p.battle_reason, p.battle_mains, p.battle_context, p.battle_borderline' : '';
+  // Arena Night (migration 0022): runs first so a pending post is published the moment its night starts; while it is
+  // live, its tallies are hidden (votes still count).
+  const arena = await liveArenaPost(env);
 
   // 1) candidates + aggregates in one bounded query
   const minApproved = view === 'hall' && range === 'week' ? t - 7 * 86400 : 0;
@@ -86,7 +90,7 @@ async function build({ request, env }) {
     for (const id of promo.keys()) if (!have.has(id)) { const x = await candStmt.bind(topic || '', id, 1, 0, t - 7 * 86400).all(); cand.push(...x.results); }
   }
 
-  const rowPost = p => ({
+  const rowPost = p => arenaMask(arena, {
     id: String(p.id), headline: p.headline, featured: !!p.featured, approved_at: p.approved_at,
     created_at: p.tweet_created_at || p.approved_at, url: `https://x.com/grok/status/${p.grok_tweet_id}`,
     votes: { grok: p.g || 0, human: p.h || 0 }, guest: { grok: p.gg || 0, human: p.gh || 0 }, week_votes: p.w || 0, likes: p.l || 0, dislikes: p.d || 0, comments: p.n || 0,
@@ -169,7 +173,7 @@ function mainsOf(raw) { const v = jsonOf(raw); return Array.isArray(v) ? v.map(x
 function jsonOf(raw) { if (!raw) return null; if (typeof raw === 'object') return raw; try { return JSON.parse(raw); } catch { return null; } }
 function publishPost(p) {
   const o = { id: p.id, headline: p.headline, featured: p.featured, approved_at: p.approved_at, created_at: p.created_at,
-    url: p.url, topics: p.topics, tweets: p.tweets, votes: p.votes, guest: p.guest || { grok: 0, human: 0 }, week_votes: p.week_votes, likes: p.likes, dislikes: p.dislikes,
+    url: p.url, topics: p.topics, tweets: p.tweets, votes: p.votes, guest: p.guest || { grok: 0, human: 0 }, arena: p.arena || null, week_votes: p.week_votes, likes: p.likes, dislikes: p.dislikes,
     comments: p.comments, mine: p.mine, promoted: p.promoted || null };
   if (p.battles?.length > 1) {
     o.battles = p.battles.map(b => ({ ...publishPost(b), mains: b.mains || [], kind: b.kind || null, flags: b.flags || [], context: b.context || null }));
@@ -221,4 +225,10 @@ async function attachThreadRoots(env, page) {
       p.tweets = [...extra, ...(p.tweets || [])];
     }
   }
+}
+
+// Live Arena Night post: zero the public tallies and mark it, so nobody sees which way the vote is going.
+function arenaMask(arena, p) {
+  if (!arena || arena.id !== p.id) return p;
+  return { ...p, votes: { grok: 0, human: 0 }, guest: { grok: 0, human: 0 }, week_votes: 0, arena: { live: true, ends_at: arena.ends_at } };
 }

@@ -154,10 +154,12 @@ import { renderBranchThread } from './branch-render.js';
   }
   // Under the vote bar: guest tally (never ranked) and, for a signed-out voter, the nudge to sign in.
   function guestLine(p) {
-    const g = p.guest || { grok: 0, human: 0 }, n = g.grok + g.human, ask = !S.user && !PROJ && p.mine && p.mine.vote;
+    const g = p.guest || { grok: 0, human: 0 }, n = p.arena ? 0 : g.grok + g.human, ask = !S.user && !PROJ && p.mine && p.mine.vote;
     if (!n && !ask) return refLine(p);
     return refLine(p) + `<div class="vote__guest">${n ? `<span>+ ${n} guest vote${n === 1 ? '' : 's'}: Grok ${g.grok} · Human ${g.human}</span>` : ''}${ask ? `<button type="button" class="vote__lock" data-act="lock">${X_SVG} Sign in to make your vote count</button>` : ''}</div>`;
   }
+  // Local date/time with the zone name, e.g. "Sun, Dec 13, 7:00 PM CST".
+  const when = s => new Date(s * 1000).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   // ---- AI Ref: an open model's verdict, shown only after this reader has voted (GET /api/ref checks it server-side) ----
   const REFS = {}, WHO = { grok: 'Grok argued better', human: 'The human argued better', draw: 'Too close to call' };
   function refLine(b) {
@@ -251,10 +253,10 @@ import { renderBranchThread } from './branch-render.js';
       <h2 class="post__title">${esc(p.headline || 'Grok vs. a human')}</h2>
       ${thread(p)}
       <div class="vote">
-        <button class="v-grok ${p.mine.vote === 'grok' ? 'is-mine' : ''}" data-act="vote" data-v="grok">Grok won <span class="n">${p.votes.grok}</span></button>
-        <button class="v-human ${p.mine.vote === 'human' ? 'is-mine' : ''}" data-act="vote" data-v="human"><span class="n">${p.votes.human}</span> Human won</button>
+        <button class="v-grok ${p.mine.vote === 'grok' ? 'is-mine' : ''}" data-act="vote" data-v="grok">Grok won <span class="n">${p.arena ? '?' : p.votes.grok}</span></button>
+        <button class="v-human ${p.mine.vote === 'human' ? 'is-mine' : ''}" data-act="vote" data-v="human"><span class="n">${p.arena ? '?' : p.votes.human}</span> Human won</button>
       </div>
-      <div class="vote__pct" title="${gp}% Grok"><span style="width:${gp}%"></span></div>
+      ${p.arena ? `<div class="arena-note"><span aria-hidden="true">🏟️</span> Arena Night: everyone votes blind. Results at ${esc(when(p.arena.ends_at))}.</div>` : `<div class="vote__pct" title="${gp}% Grok"><span style="width:${gp}%"></span></div>`}
       ${guestLine(p)}
       <div class="acts">
         <button class="act ${p.mine.react === 1 ? 'is-like' : ''}" data-act="react" data-v="1" aria-label="Like"><i class="fa-solid fa-thumbs-up"></i>${p.likes}</button>
@@ -723,6 +725,21 @@ import { renderBranchThread } from './branch-render.js';
       + `<small class="board__note">${esc(lead)} · threads won, X-verified votes</small></div>`
       + (d.totd ? `<a class="board__totd" href="/#p${esc(d.totd.id)}" data-totd="${esc(d.totd.id)}"><span aria-hidden="true">📌</span> <b>Thread of the Day:</b> ${esc(d.totd.headline || 'Grok vs. a human')}</a>` : '');
     el.hidden = false;
+    renderArena();
+  }
+  async function renderArena() {
+    const d = await fetch('/api/arena', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null);
+    const el = $('#board'); if (!d || !el) return;
+    const ics = '<a class="board__cal" href="/api/arena.ics" download>📅 Add to calendar</a>';
+    let h = '';
+    if (d.live) h = `<a class="board__arena is-live" href="/#p${esc(d.live.post_id)}" data-totd="${esc(d.live.post_id)}"><b>🏟️ Arena Night is live:</b> ${esc(d.live.headline || 'this week\'s thread')}<small>Blind vote, results ${esc(when(d.live.ends_at))}</small></a>`;
+    else if (d.last && (!d.next || d.next.starts_at - d.now > 86400)) {
+      const v = d.last.votes, w = d.last.winner === 'grok' ? '🤖 Grok won' : d.last.winner === 'human' ? '🧑 The human won' : '🤝 A tie';
+      h = `<a class="board__arena" href="/#p${esc(d.last.post_id)}" data-totd="${esc(d.last.post_id)}"><b>🏟️ Last Arena Night: ${w}</b> ${v.grok}–${v.human}<small>${esc(d.last.headline || '')}</small></a>`;
+    }
+    if (d.next) h += `<div class="board__arena"><b>🏟️ Next Arena Night:</b> ${esc(when(d.next.starts_at))}<small>48 hours, one thread, everyone votes blind.</small>${d.live ? '' : ics}</div>`;
+    if (d.live) h += `<div class="board__arena">${ics}</div>`;
+    if (h) el.insertAdjacentHTML('beforeend', h);
   }
   document.addEventListener('click', e => { const a = e.target.closest('[data-totd]'); if (!a) return; e.preventDefault();
     history.replaceState(null, '', location.pathname + location.search + '#p' + a.dataset.totd);   // load() jumps to it (fetching it if it is not on this page)

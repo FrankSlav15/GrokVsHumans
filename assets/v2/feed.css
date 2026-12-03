@@ -465,3 +465,10 @@ a.tab{text-decoration:none;display:inline-flex;align-items:center}
 .ref--grok summary b{color:var(--grok-l)}.ref--human summary b{color:var(--human-l)}
 .ref p,.ref ul{margin:.3rem .7rem}.ref ul{padding-left:1rem}.ref small{color:var(--muted)}
 .ref__note{color:var(--muted);font-size:.74rem;padding-bottom:.5rem}
+
+/* Phase 3: Arena Night */
+.arena-note{margin:.35rem 0 0;font-size:.8rem;color:#fde68a}
+.board__arena{display:flex;flex-wrap:wrap;gap:.25rem .5rem;align-items:baseline;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:.55rem .85rem;color:#e4e4e7;text-decoration:none;font-size:.9rem}
+.board__arena.is-live{border-color:#a16207;background:#1c1406}
+.board__arena small{flex-basis:100%;color:var(--muted);font-size:.76rem}
+.board__cal{color:#93c5fd;font-size:.85rem;text-decoration:none;padding:.15rem 0}

@@ -3,6 +3,7 @@
 // guest vote (server/guest.js), shown apart from X-verified votes; battles stay sign-in only.
 import { getSessionUser, checkOrigin, getBattleIds, itemExists, voteTotals, json, now, limitWrite } from '../../server/lib.js';
 import { guestVote } from '../../server/guest.js';
+import { liveArenaPost } from '../../server/arena.js';
 
 export async function onRequestPost({ request, env }) {
   if (!checkOrigin(request)) return json({ error: 'bad_origin' }, 403);
@@ -42,6 +43,7 @@ async function postVote(env, request, user, id, choice) {
     `INSERT INTO votes (item_type, item_id, x_id, choice, created_at, updated_at) VALUES ('post', ?1, ?2, ?3, ?4, ?4)
      ON CONFLICT(item_type, item_id, x_id) DO UPDATE SET choice = excluded.choice, updated_at = excluded.updated_at`
   ).bind(id, user.x_id, choice, t).run();
+  if ((await liveArenaPost(env))?.id === id) return json({ ok: true, id, mine: choice || null, votes: { grok: 0, human: 0 }, arena: true });   // tallies hidden until it ends
   const r = await env.DB.prepare("SELECT SUM(choice='grok') g, SUM(choice='human') h FROM votes WHERE item_type='post' AND item_id=?1").bind(id).first();
   return json({ ok: true, id, mine: choice || null, votes: { grok: r?.g || 0, human: r?.h || 0 } });
 }

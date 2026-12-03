@@ -20,6 +20,14 @@ async function refsFor(env, ids) {
   }
   return R;
 }
+// Scheduled or live Arena Nights (migration 0022) by post id.
+async function arenaFor(env) {
+  const A = {};
+  if (!(await hasTable(env, 'arena_events'))) return A;
+  const { results } = await env.DB.prepare("SELECT id, post_id, starts_at, ends_at FROM arena_events WHERE status = 'scheduled' AND ends_at > strftime('%s','now') ORDER BY starts_at").all();
+  for (const r of results) A[r.post_id] = { event_id: r.id, starts_at: r.starts_at, ends_at: r.ends_at };
+  return A;
+}
 
 export async function onRequestGet({ request, env }) {
   const [, denied] = await requireAdmin(env, request);
@@ -39,14 +47,14 @@ export async function onRequestGet({ request, env }) {
   const caps = await env.DB.prepare("SELECT v FROM kv WHERE k = 'caps'").first().then(r => JSON.parse(r?.v || 'null')).catch(() => null) || { day: 1.5, month: 45 };
   const W = {}; for (const t of tweets.results) (W[t.post_id] ||= []).push({ ...t, media: JSON.parse(t.media_json || '[]'), media_json: undefined });
   const T = {}; for (const t of topics.results) (T[t.post_id] ||= []).push({ topic: t.topic, suggested: !!t.suggested });
-  const R = await refsFor(env, posts.results.map(p => p.id));
+  const [R, A] = await Promise.all([refsFor(env, posts.results.map(p => p.id)), arenaFor(env)]);
   return json({
     status, topics: TOPICS,
     counts: Object.fromEntries(counts.results.map(r => [r.status, r.n])),
     spend: { today: spend.results[0]?.today || 0, month: spend.results[0]?.month || 0, last_run: spend.results[0]?.last_run || null, caps },
     blocked: blocked.results,
     // mid_thread: same free check the approve action uses (first stored post is not the conversation root)
-    posts: posts.results.map(p => ({ ...p, added_by_admin: byAdmin(env, p), title_mismatch: headlineMismatch(p.headline, p.human_handle), tweets: W[p.id] || [], topics: T[p.id] || [], ref: R[p.id] || null, mid_thread: !!p.conversation_id && (W[p.id]?.[0]?.tweet_id || null) !== p.conversation_id })),
+    posts: posts.results.map(p => ({ ...p, added_by_admin: byAdmin(env, p), title_mismatch: headlineMismatch(p.headline, p.human_handle), tweets: W[p.id] || [], topics: T[p.id] || [], ref: R[p.id] || null, arena: A[p.id] || null, mid_thread: !!p.conversation_id && (W[p.id]?.[0]?.tweet_id || null) !== p.conversation_id })),
     rejects: await recentRejects(env),
   });
 }
