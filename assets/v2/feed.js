@@ -155,15 +155,37 @@ import { renderBranchThread } from './branch-render.js';
   // Under the vote bar: guest tally (never ranked) and, for a signed-out voter, the nudge to sign in.
   function guestLine(p) {
     const g = p.guest || { grok: 0, human: 0 }, n = g.grok + g.human, ask = !S.user && !PROJ && p.mine && p.mine.vote;
-    if (!n && !ask) return '';
-    return `<div class="vote__guest">${n ? `<span>+ ${n} guest vote${n === 1 ? '' : 's'}: Grok ${g.grok} · Human ${g.human}</span>` : ''}${ask ? `<button type="button" class="vote__lock" data-act="lock">${X_SVG} Sign in to make your vote count</button>` : ''}</div>`;
+    if (!n && !ask) return refLine(p);
+    return refLine(p) + `<div class="vote__guest">${n ? `<span>+ ${n} guest vote${n === 1 ? '' : 's'}: Grok ${g.grok} · Human ${g.human}</span>` : ''}${ask ? `<button type="button" class="vote__lock" data-act="lock">${X_SVG} Sign in to make your vote count</button>` : ''}</div>`;
+  }
+  // ---- AI Ref: an open model's verdict, shown only after this reader has voted (GET /api/ref checks it server-side) ----
+  const REFS = {}, WHO = { grok: 'Grok argued better', human: 'The human argued better', draw: 'Too close to call' };
+  function refLine(b) {
+    const r = REFS[b.id]; if (!r || !b.mine || !b.mine.vote) return '';
+    const f = (r.fallacies || []).map(x => `<li><b>${esc(x.side === 'grok' ? 'Grok' : 'Human')}: ${esc(x.name)}</b> “${esc(x.quote)}”</li>`).join('');
+    const agree = r.verdict === 'draw' ? '' : r.verdict === b.mine.vote ? ' · agrees with you' : ' · disagrees with you';
+    return `<details class="ref ref--${esc(r.verdict)}"><summary><span aria-hidden="true">⚖️</span> AI Ref: <b>${esc(WHO[r.verdict] || r.verdict)}</b><small>${esc(agree)}</small></summary>`
+      + `<p>${esc(r.summary)}</p>${r.grok_best ? `<p><small>🤖 Best point: ${esc(r.grok_best)}</small></p>` : ''}${r.human_best ? `<p><small>🧑 Best point: ${esc(r.human_best)}</small></p>` : ''}`
+      + (f ? `<ul>${f}</ul>` : '') + `<p class="ref__note">Judged by an open AI model (Llama 4 Scout), not by Grok. ${esc(r.confidence)} confidence, and it can be wrong. Your vote is what counts.</p></details>`;
+  }
+  async function loadRefs(list, force) {
+    if (PROJ || !list?.length) return;
+    const want = new Map();
+    for (const p of list) for (const b of [p, ...(p.battles || [])]) if (b.mine && b.mine.vote && (force || !(b.id in REFS))) want.set(String(b.id), p);
+    if (!want.size) return;
+    const ids = [...want.keys()].slice(0, 40);
+    const d = await fetch('/api/ref?ids=' + ids.join(','), { credentials: 'same-origin', cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null);
+    if (!d) return;
+    const hosts = new Set();
+    for (const id of ids) { REFS[id] = d.refs?.[id] || null; if (REFS[id]) hosts.add(want.get(id)); }
+    hosts.forEach(p => rerender(p));
   }
   async function guestVote(p, target, v) {
     const choice = target.mine.vote === v ? null : v;
     const r = await post('/api/vote', { type: 'post', id: target.id, choice });
     if (r.status === 429) return toast('Too many votes from here. Try again in a bit.');
     if (!r.ok) return r.data.error === 'sign_in_required' ? needSignIn('vote', location.pathname + location.search + '#p' + target.id) : toast(ERR[r.data.error] || 'Vote failed');
-    target.guest = r.data.guest_votes; target.mine.vote = r.data.mine; gvSet(target.id, r.data.mine); rerender(p);
+    target.guest = r.data.guest_votes; target.mine.vote = r.data.mine; gvSet(target.id, r.data.mine); rerender(p); if (r.data.mine) loadRefs([p], true);
     if (r.data.mine && !store.get('gvh_gv_hint')) { store.set('gvh_gv_hint', '1'); toast('Counted as a guest vote. Sign in with X to make it count.'); }
   }
   const watch = () => {};
@@ -363,12 +385,12 @@ import { renderBranchThread } from './branch-render.js';
     } catch { posts = null; }
     if (seq !== load.seq) return;
     if (!posts) { $('#feed').innerHTML = '<div class="empty">Could not load the feed. <button class="load-more" data-act="retry">Retry</button></div>'; return; }
-    S.posts = posts; render();
+    S.posts = posts; render(); loadRefs(posts);
     const h = location.hash.match(/^#p(\d+)$/);
     if (h && !load.jumped) { load.jumped = 1;
       if (!document.getElementById('p' + h[1])) {   // shared link to a post beyond the first page: fetch it on its own
         const one = await fetch((PROJ ? '/api/projects?id=' : '/api/feed?id=') + h[1], { credentials: 'same-origin' }).then(x => x.json()).catch(() => ({}));
-        if (one.posts?.[0]) { withGuest(one.posts); S.posts = [one.posts[0], ...S.posts.filter(p => p.id !== one.posts[0].id)]; if (S.queue) S.queue = S.queue.filter(id => id !== one.posts[0].id); render(); }
+        if (one.posts?.[0]) { withGuest(one.posts); S.posts = [one.posts[0], ...S.posts.filter(p => p.id !== one.posts[0].id)]; if (S.queue) S.queue = S.queue.filter(id => id !== one.posts[0].id); render(); loadRefs(one.posts); }
       }
       document.getElementById('p' + h[1])?.scrollIntoView(); }
   }
@@ -380,7 +402,7 @@ import { renderBranchThread } from './branch-render.js';
       const got = await fetchPage();
       if (seq !== load.seq) return;
       const have = new Set(S.posts.map(p => p.id)), add = got.filter(p => !have.has(p.id)), base = S.posts.length;
-      S.posts.push(...add);
+      S.posts.push(...add); loadRefs(add);
       const m = $('#more'), tmp = document.createElement('div');
       tmp.innerHTML = add.map((p, i) => card(p, S.view === 'hall' ? base + i + 1 : 0)).join('') + moreHtml();
       const nodes = [...tmp.children];
@@ -599,7 +621,7 @@ import { renderBranchThread } from './branch-render.js';
       const choice = target.mine.vote === a.dataset.v ? null : a.dataset.v;
       const r = await post('/api/vote', { type: 'post', id: target.id, choice });
       if (!r.ok) return toast(ERR[r.data.error] || 'Vote failed');
-      target.votes = r.data.votes; target.mine.vote = r.data.mine; rerender(p);
+      target.votes = r.data.votes; target.mine.vote = r.data.mine; rerender(p); if (r.data.mine) loadRefs([p], true);
     } else if (act === 'react') {
       const v = Number(a.dataset.v), r = await post('/api/react', { type: 'post', id: target.id, value: target.mine.react === v ? 0 : v });
       if (!r.ok) return toast(ERR[r.data.error] || 'Failed');

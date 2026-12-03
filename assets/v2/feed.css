@@ -456,3 +456,12 @@ a.tab{text-decoration:none;display:inline-flex;align-items:center}
 .board__note{flex-basis:100%;color:var(--muted);font-size:.74rem}
 .board__totd{display:block;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:.55rem .85rem;color:#e4e4e7;text-decoration:none;font-size:.9rem;overflow-wrap:anywhere}
 .board__totd b{color:#fde68a;font-weight:600}
+
+/* Phase 2: AI Ref (only after the reader votes) */
+.ref{margin:.45rem 0 0;border:1px solid var(--line);border-radius:12px;background:var(--card2);font-size:.85rem}
+.ref summary{cursor:pointer;padding:.45rem .7rem;list-style:none;display:flex;flex-wrap:wrap;gap:.35rem;align-items:baseline}
+.ref summary::-webkit-details-marker{display:none}
+.ref summary small{color:var(--muted)}
+.ref--grok summary b{color:var(--grok-l)}.ref--human summary b{color:var(--human-l)}
+.ref p,.ref ul{margin:.3rem .7rem}.ref ul{padding-left:1rem}.ref small{color:var(--muted)}
+.ref__note{color:var(--muted);font-size:.74rem;padding-bottom:.5rem}

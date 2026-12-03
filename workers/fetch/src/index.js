@@ -13,6 +13,7 @@ import { TOPICS, suggestTopics, suggestHeadline, mainHuman, insertPost, oembedAl
 import { QA_NOTE, APPROVED_WAITING, BUILDING_STALE_SEC, DEFERRED_READY_WHERE, applySuggestionPrefs, normalizeTitle, suggestionPrefs } from '../../../server/deferred.js';
 import { isOpeningTweet } from '../../../server/qualify.js';
 import { addOpening } from './branches.js';
+import { runRefs } from '../../../server/ref.js';
 
 const API_DEFAULT = 'https://api.x.com/2';
 let API = API_DEFAULT;
@@ -812,7 +813,9 @@ async function tickOnce(env) {
   if (done < lim && env.X_BEARER_TOKEN) ex = await expand(env, b, Math.min(3, lim - done));
   const rc = await recheck(env, b);
   const expanded = Object.entries(ex).filter(([k]) => !k.startsWith('capped')).reduce((n, [, v]) => n + v, 0);
-  return res('maint', expanded > 0 || rc.updated > 0, { expanded: ex, ...rc });
+  // AI Ref: Workers AI only (no X calls), REF_PER_DAY per 24h, 2 per step; skipped silently before migration 0021.
+  const rf = await runRefs(env, 2).catch(e => (/no such table/.test(String(e)) ? null : console.log('ref step error', String(e).slice(0, 200)), { ran: 0 }));
+  return res('maint', expanded > 0 || rc.updated > 0 || rf.ran > 0, { expanded: ex, ...rc, refs: rf });
 }
 // RPC entrypoint for the SELF service binding: one maintenance step per (fresh) invocation.
 export class Tick extends WorkerEntrypoint {
